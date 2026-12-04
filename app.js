@@ -1,7 +1,7 @@
 import { readRotaPdf } from './reader.js';
 import { readRotaXlsx } from './xlsx.js';
 
-const VERSION = '0.9.5 prototype';
+const VERSION = '0.9.6 prototype';
 const KEY = 'rotapp.v1';
 
 // UI v2.0 (Dark-first) shift colours
@@ -34,9 +34,11 @@ const DN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 // ---------- data ----------
 let D = {};
-let SET = { name: 'Dimitri Jovanovic', allow: null, carry: 0, style: 'A', theme: 'auto', wmode: 'cal', showing: null, swapGroups: ['London', 'Dubai'], lastImport: null, lastBackup: null, years: {}, showC: true, showSick: false, showOther: false, showWhoOff: false, reqLook: 'stripe', cAdj: {}, removed: [], skipped: [], whoOff: [], whoHide: [], anim: null };
+let SET = { name: '', allow: null, carry: 0, style: 'A', theme: 'auto', wmode: 'cal', showing: null, swapGroups: ['London', 'Dubai'], lastImport: null, lastBackup: null, years: {}, showC: true, showSick: false, showOther: false, showWhoOff: false, reqLook: 'stripe', cAdj: {}, removed: [], skipped: [], whoOff: [], whoHide: [], anim: null };
 // Everyone else from the rota: people[name] = { g: office, d: { 'YYYY-MM-DD': code } }; groups = office order from the most recent import.
 let TEAM = { people: {}, groups: [], latest: [], seen: {} };
+// KEPT[name] = { lm, under, office, years, cAdj }: someone's own bits, put aside while "This is me" is set to someone else.
+let KEPT = {};
 let canSave = true;
 
 function load() {
@@ -47,7 +49,7 @@ function load() {
     if (d && typeof d.days === 'object') D = d.days;
     if (d && d.set) SET = { ...SET, ...d.set };
     NOTES = cleanNotes(d && d.notes);
-    OFFICE = cleanOffice(d && d.office); UNDER = cleanUnder(d && d.under); LM = cleanLM(d && d.lmeta);
+    OFFICE = cleanOffice(d && d.office); UNDER = cleanUnder(d && d.under); LM = cleanLM(d && d.lmeta); KEPT = cleanKept(d && d.kept);
     if (d && d.team && d.team.people) TEAM = { people: d.team.people, groups: d.team.groups || [], latest: d.team.latest || latestFromGroups(d.team.groups || []), seen: d.team.seen || {} };
     // 0.5 kept one allowance; from 0.6 each year has its own.
     if (!SET.years || typeof SET.years !== 'object') SET.years = {};
@@ -55,12 +57,14 @@ function load() {
     SET.anim = cleanAnim(SET.anim);
     if (!Array.isArray(SET.whoOff)) SET.whoOff = [];
     if (!Array.isArray(SET.whoHide)) SET.whoHide = [];
+    const mended = mendMe();
     tidyShowing();
+    if (mended) save();
   } catch (e) { canSave = false; }
 }
 function save() {
   pruneDays();
-  try { localStorage.setItem(KEY, JSON.stringify({ v: 3, days: D, set: SET, team: TEAM, notes: NOTES, office: OFFICE, under: UNDER, lmeta: LM })); canSave = true; }
+  try { localStorage.setItem(KEY, JSON.stringify({ v: 3, days: D, set: SET, team: TEAM, notes: NOTES, office: OFFICE, under: UNDER, lmeta: LM, kept: KEPT })); canSave = true; }
   catch (e) { canSave = false; }
 }
 
@@ -102,6 +106,42 @@ const viewingOther = () => !!(SET.showing && SET.showing !== SET.name && TEAM.pe
 const shown = () => (viewingOther() ? TEAM.people[SET.showing].d : D);
 // Only people in the most recent import appear in the list; if the one being viewed drops off, go back to you.
 function tidyShowing() { if (SET.showing && (SET.showing === SET.name || !latestNames().includes(SET.showing))) SET.showing = null; }
+// "This is me" changed to someone on the rota: their shifts become yours and yours go on the team list under your old name.
+// Your own bits (leave notes and requested marks, office days, allowance) are put aside under your old name and come back if you switch back.
+function switchMe(B) {
+  const A = SET.name, p = TEAM.people[B];
+  if (!p || B === A) return;
+  const gA = (TEAM.groups.find((g) => g[1].includes(A)) || [p.g])[0];
+  if (A) { KEPT[A] = { lm: LM, under: UNDER, office: OFFICE, years: SET.years, cAdj: SET.cAdj }; TEAM.people[A] = { g: gA, d: D }; }
+  D = p.d; delete TEAM.people[B];
+  const nA = NOTES[ME_KEY], nB = NOTES[B]; delete NOTES[ME_KEY]; delete NOTES[B];
+  if (nA && A) NOTES[A] = nA; if (nB) NOTES[ME_KEY] = nB;
+  const k = KEPT[B] || {}; delete KEPT[B];
+  LM = k.lm || {}; UNDER = k.under || {}; OFFICE = k.office || {}; SET.years = k.years || {}; SET.cAdj = k.cAdj || {};
+  SET.name = B;
+  pruneDays();   // leave notes and office days only stay on days that still match (the rota may have changed meanwhile)
+  tidyShowing();
+}
+// Before 0.9.6 changing "This is me" didn't move any shifts, so your days could belong to someone else while you sat on the team list.
+// The latest import's "me" is the one name on the list with no team row; if you are on the team list, swap the two.
+function mendMe() {
+  if (!SET.name || !TEAM.people[SET.name]) return;
+  const old = latestNames().find((n) => n !== SET.name && !TEAM.people[n]);
+  if (!old) return;
+  const B = SET.name; SET.name = old; switchMe(B);
+  return true;
+}
+function cleanKept(o) {
+  const r = {};
+  if (o && typeof o === 'object') for (const [n, v] of Object.entries(o)) {
+    if (!v || typeof v !== 'object') continue;
+    const years = {}, cAdj = {};
+    if (v.years && typeof v.years === 'object') for (const [y, x] of Object.entries(v.years)) if (/^\d{4}$/.test(y) && x && typeof x === 'object') years[y] = { allow: typeof x.allow === 'number' ? x.allow : null, carry: typeof x.carry === 'number' ? x.carry : 0 };
+    if (v.cAdj && typeof v.cAdj === 'object') for (const [y, x] of Object.entries(v.cAdj)) if (/^\d{4}$/.test(y) && typeof x === 'number') cAdj[y] = Math.max(-9, Math.min(9, x));
+    r[n] = { lm: cleanLM(v.lm), under: cleanUnder(v.under), office: cleanOffice(v.office), years, cAdj };
+  }
+  return r;
+}
 const othersIn = (groups) => groups.map(([g, ns]) => [g, ns.filter((n) => n !== SET.name)]).filter((x) => x[1].length);
 
 // ---------- dates ----------
@@ -897,6 +937,12 @@ function impInner() {
     return '<h3>Use this file?</h3><p class="k" style="word-break:break-all;margin:0">' + esc(I.name) + '</p><div class="acts"><button data-a="impcancel">Cancel</button><button class="p" data-a="impread">Confirm</button></div>';
   }
   if (I.step === 'reading') return '<div class="spin">Reading ' + esc(I.name) + '…</div>';
+  if (I.step === 'fail' && I.groups && I.groups.length) {
+    // No name set yet: everyone on the rota, by office; tapping one reads that row.
+    let h = '<h3>Which one is you?</h3><p class="k" style="margin:0">Tap your name. Rotapp reads that row as your rota.</p>', i = 0;
+    I.groups.forEach(([g, ns]) => { h += '<div class="grp">' + esc(g) + '</div>'; ns.forEach((n) => { h += '<button class="cand" data-a="impcand" data-v="' + i++ + '">' + esc(n) + '</button>'; }); });
+    return h + '<div class="acts one"><button data-a="impcancel">Cancel</button></div>';
+  }
   if (I.step === 'fail') {
     let h = '<h3>Couldn\'t read that file</h3><div class="wbar">' + esc(I.message) + '</div>';
     if (I.candidates && I.candidates.length) {
@@ -1016,7 +1062,7 @@ async function readFile() {
   }
   if (!S.imp || S.imp !== I) return;
   if (res.status === 'ok' && res.months.length) buildPreview(res, I);
-  else S.imp = { step: 'fail', name: I.name, bytes: I.bytes, message: res.message || "Rotapp couldn't read that file.", candidates: res.candidates || [] };
+  else S.imp = { step: 'fail', name: I.name, bytes: I.bytes, message: res.message || "Rotapp couldn't read that file.", candidates: res.candidates || [], groups: res.groups || null };
   render();
 }
 function applyImport() {
@@ -1086,7 +1132,7 @@ function applyImport() {
 function exportBackup() {
   try {
     SET.lastBackup = ymd(today()); save();
-    const blob = new Blob([JSON.stringify({ app: 'Rotapp', version: 3, days: D, set: SET, team: TEAM, notes: NOTES, office: OFFICE, under: UNDER, lmeta: LM })], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ app: 'Rotapp', version: 3, days: D, set: SET, team: TEAM, notes: NOTES, office: OFFICE, under: UNDER, lmeta: LM, kept: KEPT })], { type: 'application/json' });
     const a = document.createElement('a'), url = URL.createObjectURL(blob);
     a.href = url; a.download = 'rotapp-backup-' + ymd(today()) + '.json';
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
@@ -1125,7 +1171,7 @@ function restoreBackup(text) {
       if (typeof s.lastBackup === 'string') SET.lastBackup = s.lastBackup;
     }
     NOTES = cleanNotes(d.notes);
-    OFFICE = cleanOffice(d.office); UNDER = cleanUnder(d.under); LM = cleanLM(d.lmeta);
+    OFFICE = cleanOffice(d.office); UNDER = cleanUnder(d.under); LM = cleanLM(d.lmeta); KEPT = cleanKept(d.kept);
     TEAM = { people: {}, groups: [], latest: [], seen: {} };
     if (d.team && typeof d.team.people === 'object' && d.team.people) {
       for (const [n, p] of Object.entries(d.team.people)) {
@@ -1137,6 +1183,7 @@ function restoreBackup(text) {
       TEAM.latest = Array.isArray(d.team.latest) ? d.team.latest.map(String) : latestFromGroups(TEAM.groups);
       if (d.team.seen && typeof d.team.seen === 'object') for (const [n, v] of Object.entries(d.team.seen)) if (/^\d{4}-\d{2}$/.test(v)) TEAM.seen[n] = v;
     }
+    mendMe();
     tidyShowing();
     save();
     toast('Backup restored');
@@ -1613,6 +1660,7 @@ document.addEventListener('click', (e) => {
     toast('Leave deleted', () => { restoreSnap(sn); save(); renderFade(null, 'push'); toast('Leave restored'); });
     return;
   }
+  else if (a === 'cfyes' && S.cf.kind === 'me') { const B = S.cf.who; S.cf = null; switchMe(B); save(); renderFade(); toast('Switched to ' + B); return; }
   else if (a === 'cfyes') { const k2 = S.cf.k; S.cf = null; closeSheet(); undoChange(k2); return; }
   else if (a === 'tundo') { const f = S.tundo; S.tundo = null; if (f) f(); return; }
   else if (a === 'rmyes') { const n = S.rm; S.rm = null; removePerson(n); renderFade(null, 'pop'); toast(n + ' removed'); return; }
@@ -1660,7 +1708,7 @@ document.addEventListener('change', (e) => {
   if (t.dataset && t.dataset.ip != null && S.imp) { const n = t.dataset.ip; if (t.checked) S.imp.skip.delete(n); else S.imp.skip.add(n); render(); return; }
   if (t.dataset && t.dataset.ig != null && S.imp) { const ns = S.imp.groups[+t.dataset.ig][1]; ns.forEach((n) => { if (t.checked) S.imp.skip.delete(n); else S.imp.skip.add(n); }); render(); return; }
   if (t.id === 'setShow') { SET.showing = t.value || null; tidyShowing(); save(); render(); return; }
-  if (t.id === 'setMe') { SET.name = t.value; tidyShowing(); save(); render(); return; }
+  if (t.id === 'setMe') { const B = t.value; S.cf = { title: 'Switch to ' + B + '?', text: 'Your rota will change to theirs. ' + (SET.name ? SET.name + '\'s leave notes, office days and allowance are kept and come back if you switch back.' : ''), yes: 'Switch', kind: 'me', who: B }; render(); return; }
   if (t.dataset && t.dataset.wo != null) { whoTickOffice(t.dataset.wo, t.checked); save(); render(); return; }
   if (t.dataset && t.dataset.wp != null) { whoTickPerson(t.dataset.wp, t.dataset.wg, t.checked); save(); render(); return; }
   if (t.dataset && t.dataset.g != null) { const g = t.dataset.g; SET.swapGroups = t.checked ? [...new Set([...SET.swapGroups, g])] : SET.swapGroups.filter((x) => x !== g); save(); render(); return; }

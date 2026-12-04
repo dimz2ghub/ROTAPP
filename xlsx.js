@@ -1,7 +1,7 @@
 // Rotapp xlsx reader. Needs JSZip (passed in) and the browser's DOMParser.
 // Finds the row of dates, then your row, on every sheet that looks like a rota month.
 
-import { CODE, MONTHS, HEADER_RE, WD, norm, pickMonthYear, collectTeam, codeOf } from './reader.js';
+import { CODE, MONTHS, HEADER_RE, WD, norm, pickMonthYear, collectTeam, codeOf, nameGroups } from './reader.js';
 
 const colNum = (letters) => { let n = 0; for (const ch of letters) n = n * 26 + ch.charCodeAt(0) - 64; return n; };
 const refParts = (ref) => { const m = /^([A-Z]+)(\d+)$/.exec(ref); return m ? { c: colNum(m[1]), r: +m[2] } : null; };
@@ -174,6 +174,10 @@ function readSheet(sheet, parsed, opts) {
     for (let c = 1; c < firstCol; c++) { const cell = cells.get(c); if (cell && typeof cell.v === 'string' && cell.v.trim()) return cell.v; }
     return null;
   };
+  if (!toks.length) {
+    const labels = [...rows.keys()].filter((r) => r > run.row).sort((a, b) => a - b).map((r) => ({ label: labelOf(rows.get(r)), days: () => ({}) })).filter((x) => x.label);
+    return { sheet: sheet.name, problem: 'name', month, year, cands: [], groups: collectTeam(labels, () => false).groups, warnings };
+  }
   const found = [];
   for (const [r, cells] of rows) {
     if (r <= run.row) continue;
@@ -247,6 +251,7 @@ export async function readRotaXlsx(JSZip, data, opts) {
     return { status: 'ok', months: read, warnings };
   }
   const prob = results.find((r) => r.problem === 'name');
+  if (prob && !norm(o.name || '')) { const groups = nameGroups(results); return { status: 'fail', reason: 'pick', message: '', groups, candidates: groups.flatMap((g) => g[1]), months: [] }; }
   if (prob) return { status: 'fail', reason: 'name', message: "Rotapp couldn't find \"" + o.name + '" in that spreadsheet.', candidates: prob.cands, months: [] };
   return { status: 'fail', reason: 'layout', message: "Rotapp couldn't find a row of dates, so this doesn't look like a rota it knows how to read.", months: [] };
 }

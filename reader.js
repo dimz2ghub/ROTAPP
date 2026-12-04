@@ -69,6 +69,16 @@ export function collectTeam(rowsInOrder, isMe) {
   return { groups: groups.filter((g) => g[1].length), people };
 }
 
+// No name set yet: the file's people, grouped by office, merged across pages or sheets, for "Which one is you?".
+export function nameGroups(results) {
+  const out = [];
+  for (const r of results) for (const [g, ns] of r.groups || []) {
+    let row = out.find((x) => x[0] === g); if (!row) out.push(row = [g, []]);
+    ns.forEach((n) => { if (!out.some((x) => x[1].includes(n))) row[1].push(n); });
+  }
+  return out.filter((x) => x[1].length);
+}
+
 export const norm = (s) => s.toLowerCase().replace(/[^a-z0-9À-ɏ ]/g, ' ').replace(/\s+/g, ' ').trim();
 const median = (a) => { const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
 
@@ -148,6 +158,7 @@ function parsePage(page, opts) {
   const labelEdge = cols[0].cx - pitch * 0.6;
   const labelItems = page.items.filter((i) => i.x + i.w / 2 < labelEdge && i.top > band.top + 4);
   const target = norm(opts.name || '');
+  if (!target) return { page: page.n, problem: 'name', month, year, cands: [], groups: collectTeam([...labelItems].sort((a, b) => a.top - b.top).map((it) => ({ label: it.s, days: () => ({}) })), () => false).groups, warnings };
   let rowTop = null, matched = null, matches = [];
   const exact = labelItems.filter((i) => norm(i.s) === target);
   if (exact.length) {
@@ -235,6 +246,7 @@ export function parseRota(pages, opts) {
     return { status: 'ok', months: read, warnings };
   }
   const prob = results.find((r) => r.problem === 'name');
+  if (prob && !norm(o.name || '')) { const groups = nameGroups(results); return { status: 'fail', reason: 'pick', message: '', groups, candidates: groups.flatMap((g) => g[1]), months: [] }; }
   if (prob) {
     return {
       status: 'fail', reason: 'name',

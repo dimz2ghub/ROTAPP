@@ -2,6 +2,13 @@
 
 Newest first. One entry per version; older files are not kept, so this is the record of what changed.
 
+## 0.9.6 — 3 Dec 2026
+- Changing "This is me" now switches rotas. A pop-up asks first ("Switch to …? Your rota will change to theirs."); on Switch, that person's shifts become yours and yours go back on the team list.
+  - Your own bits (leave notes and requested marks, office days, allowance and C-day adjustments) are kept under your name while switched and come back if you switch back. The new person starts with none.
+- No name is built in any more. On a new phone the first rota import asks "Which one is you?" and lists everyone in the file by office; tap a name and Rotapp reads that row.
+- Phones where "This is me" was changed on an earlier version (so they showed the wrong person's shifts) put themselves right when they open 0.9.6.
+- Backups now include the kept bits.
+
 ## 0.9.5 — 16 Nov 2026
 - Code tidy-up only: nothing looks or works differently.
   - Removed code left behind by earlier versions: the old booked-leave sheet (replaced by the booking view in 0.9.3), an unused helper, two unused tap/tick handlers and an unused import.
